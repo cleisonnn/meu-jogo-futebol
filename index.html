@@ -1,0 +1,252 @@
+<!DOCTYPE html>
+<html lang="pt-br">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover">
+    <title>Retro Soccer Pro 2026</title>
+    <script src="https://cdn.socket.io/4.7.2/socket.io.min.js"></script>
+    <style>
+        * { box-sizing: border-box; outline: none; -webkit-tap-highlight-color: transparent; user-select: none; }
+        body { background: #050520; color: white; font-family: 'Arial', sans-serif; margin: 0; overflow: hidden; touch-action: none; height: 100vh; display: flex; flex-direction: column; }
+        
+        /* PLACAR */
+        #topBar { width: 100%; height: 60px; display: flex; background: #000; border-bottom: 3px solid #333; z-index: 10; position: relative; }
+        .team-box { flex: 1; display: flex; align-items: center; padding: 0 20px; font-weight: bold; font-size: 14px; }
+        .home { background: #003399; border-right: 4px solid #fff; }
+        .away { background: #cc0000; justify-content: flex-end; border-left: 4px solid #fff; }
+        #scoreCenter { background: #111; min-width: 100px; display: flex; flex-direction: column; align-items: center; justify-content: center; }
+        #btnPause { position: absolute; right: 10px; bottom: -45px; background: rgba(0,0,0,0.8); border: 1px solid #555; color: white; padding: 8px 12px; border-radius: 5px; z-index: 20; cursor: pointer; }
+
+        /* CAMPO */
+        #gameWrapper { position: relative; width: 100%; flex-grow: 1; background: #000; display: flex; justify-content: center; align-items: center; }
+        canvas { background: #2e7d32; width: 100%; max-width: 700px; border: 4px solid #555; image-rendering: pixelated; }
+        
+        .ui-screen { position: absolute; width: 90%; max-width: 400px; background: rgba(5,5,30,0.98); border: 2px solid #44a; padding: 25px; border-radius: 15px; z-index: 1000; text-align: center; }
+        .hidden { display: none !important; }
+
+        /* LOADING */
+        .spinner { width: 40px; height: 40px; border: 4px solid #333; border-top: 4px solid #27ae60; border-radius: 50%; animation: spin 1s linear infinite; margin: 15px auto; }
+        @keyframes spin { 0% { transform: rotate(0deg); } 100% { transform: rotate(360deg); } }
+
+        /* CONTROLES */
+        .controls { width: 100%; height: 160px; background: #000; display: flex; justify-content: space-between; padding: 15px 30px; align-items: center; }
+        .dpad { display: grid; grid-template-columns: repeat(3, 50px); gap: 5px; }
+        .btn-c { width: 50px; height: 50px; background: #333; border: 2px solid #666; border-radius: 10px; display: flex; justify-content: center; align-items: center; color: white; }
+        #shootBtn { width: 90px; height: 60px; background: #e67e22; border-radius: 30px; font-weight: bold; border: 3px solid #d35400; color: white; display: flex; align-items: center; justify-content: center; }
+
+        #goalMsg { position: absolute; top: 40%; width: 100%; background: #f1c40f; color: #000; font-size: 35px; font-weight: 900; text-align: center; transform: scale(0); transition: 0.3s; z-index: 2000; }
+        #goalMsg.show { transform: scale(1); }
+        select, button { width: 100%; padding: 12px; margin: 8px 0; border-radius: 8px; font-weight: bold; }
+    </style>
+</head>
+<body>
+
+<div id="goalMsg">GOOOOOL!</div>
+
+<div id="topBar">
+    <div class="team-box home"><span id="nameP1">BRASIL</span></div>
+    <div id="scoreCenter">
+        <div id="placar" style="font-size: 20px;">0 - 0</div>
+        <div id="timer" style="font-size: 12px; color: #0f0;">01:30</div>
+    </div>
+    <div class="team-box away"><span id="nameP2">ARGENTINA</span></div>
+    <div id="btnPause" onclick="togglePause()">⚙️ MENU</div>
+</div>
+
+<div id="gameWrapper">
+    <canvas id="gameCanvas" width="500" height="250"></canvas>
+    
+    <div id="menu" class="ui-screen">
+        <h2 style="margin:0; color:#4CAF50;">SUPER SOCCER PRO</h2>
+        <p>Seu Time:</p>
+        <select id="team1">
+            <option value="BRA">BRASIL (Vini Jr)</option>
+            <option value="ARG">ARGENTINA (Messi)</option>
+            <option value="FRA">FRANÇA (Mbappé)</option>
+        </select>
+        <button onclick="startGame('cpu')" style="background:#0044cc; color:white; border:none;">JOGAR VS CPU</button>
+        <button onclick="startGame('online')" style="background:#222; color:white; border:1px solid #444;">BUSCAR ONLINE</button>
+    </div>
+
+    <div id="loadingScreen" class="ui-screen hidden">
+        <div class="spinner"></div>
+        <p id="loadingText">Conectando ao servidor...</p>
+        <button onclick="location.reload()" style="background:#444; color:white;">CANCELAR</button>
+    </div>
+
+    <div id="pauseMenu" class="ui-screen hidden">
+        <h2>PAUSADO</h2>
+        <button onclick="togglePause()" style="background:#27ae60; color:white;">CONTINUAR</button>
+        <button onclick="exitGame()" style="background:#c0392b; color:white;">SAIR DO JOGO</button>
+    </div>
+</div>
+
+<div class="controls">
+    <div class="dpad">
+        <div></div> <div class="btn-c" id="up">▲</div> <div></div>
+        <div class="btn-c" id="left">◀</div> <div></div> <div class="btn-c" id="right">▶</div>
+        <div></div> <div class="btn-c" id="down">▼</div> <div></div>
+    </div>
+    <div id="shootBtn">CHUTE</div>
+</div>
+
+<script>
+    const canvas = document.getElementById("gameCanvas");
+    const ctx = canvas.getContext("2d");
+    const audioCtx = new (window.AudioContext || window.webkitAudioContext)();
+    let socket;
+
+    const teams = {
+        BRA: { name: "BRASIL", player: "VINI JR", color: "#FFD700", hair: "#000", skin: "#4b2c20" },
+        ARG: { name: "ARGENTINA", player: "MESSI", color: "#74ACDF", hair: "#4b2c20", skin: "#ffdbac" },
+        FRA: { name: "FRANÇA", player: "MBAPPÉ", color: "#002395", hair: "#000", skin: "#3d2b1f" }
+    };
+
+    let p1 = { x: 80, y: 125, score: 0, team: 'BRA' },
+        p2 = { x: 420, y: 125, score: 0, team: 'ARG', isBot: true },
+        ball = { x: 250, y: 125, dx: 0, dy: 0 },
+        running = false, isPaused = false, isGoal = false, timeLeft = 90, keys = {};
+
+    // --- SONS E VIBRAÇÃO ---
+    function vibrate(ms) { if (navigator.vibrate) navigator.vibrate(ms); }
+    function playGoalSound() {
+        const msg = new SpeechSynthesisUtterance("Goooool");
+        msg.lang = 'pt-BR'; window.speechSynthesis.speak(msg);
+    }
+
+    // --- CONTROLES ---
+    const inputMap = { 'ArrowUp':'up','KeyW':'up','ArrowDown':'down','KeyS':'down','ArrowLeft':'left','KeyA':'left','ArrowRight':'right','KeyD':'right','Space':'shoot' };
+    window.onkeydown = e => { if(audioCtx.state === 'suspended') audioCtx.resume(); let k = inputMap[e.code]; if(k) keys[k]=true; };
+    window.onkeyup = e => { let k = inputMap[e.code]; if(k) keys[k]=false; };
+
+    function bind(id, k) {
+        const el = document.getElementById(id);
+        el.onpointerdown = e => { e.preventDefault(); if(audioCtx.state === 'suspended') audioCtx.resume(); keys[k]=true; };
+        el.onpointerup = e => { e.preventDefault(); keys[k]=false; };
+    }
+    ['up','down','left','right'].forEach(k => bind(k, k));
+    bind('shootBtn', 'shoot');
+
+    function startGame(m) {
+        p1.team = document.getElementById("team1").value;
+        document.getElementById("nameP1").innerText = teams[p1.team].name;
+        document.getElementById("menu").classList.add("hidden");
+
+        if(m === 'online') {
+            document.getElementById("loadingScreen").classList.remove("hidden");
+            // COLOQUE SEU LINK DO RENDER AQUI:
+            socket = io("https://seu-link-aqui.onrender.com");
+            socket.on("connect", () => {
+                document.getElementById("loadingText").innerText = "Aguardando oponente...";
+                socket.emit("join", { team: p1.team });
+            });
+            socket.on("matchReady", () => {
+                document.getElementById("loadingScreen").classList.add("hidden");
+                running = true; p2.isBot = false; loop();
+            });
+        } else {
+            running = true; loop();
+        }
+    }
+
+    function togglePause() {
+        if(!running) return;
+        isPaused = !isPaused;
+        document.getElementById("pauseMenu").classList.toggle("hidden", !isPaused);
+        if(!isPaused) loop();
+    }
+
+    function exitGame() { location.reload(); }
+
+    function drawPlayer(p, isP1) {
+        const t = teams[p.team];
+        // Sombra
+        ctx.fillStyle = "rgba(0,0,0,0.2)";
+        ctx.beginPath(); ctx.ellipse(p.x, p.y+10, 8, 4, 0, 0, Math.PI*2); ctx.fill();
+        // Boneco Detalhado
+        ctx.fillStyle = t.skin; ctx.fillRect(p.x - 5, p.y - 18, 10, 10); // Cabeça
+        ctx.fillStyle = t.hair; ctx.fillRect(p.x - 5, p.y - 20, 10, 4);  // Cabelo
+        ctx.fillStyle = t.color; ctx.fillRect(p.x - 7, p.y - 8, 14, 12); // Camisa
+        ctx.fillStyle = isP1 ? "#00f" : "#fff"; ctx.fillRect(p.x - 7, p.y + 4, 14, 5); // Calção
+        // Nome
+        ctx.fillStyle = "white"; ctx.font = "bold 9px Arial";
+        ctx.textAlign = "center"; ctx.fillText(t.player, p.x, p.y - 25);
+    }
+
+    function loop() {
+        if (!running || isPaused || isGoal) return;
+
+        // P1
+        if (keys.up && p1.y > 20) p1.y -= 3.5;
+        if (keys.down && p1.y < 230) p1.y += 3.5;
+        if (keys.left && p1.x > 20) p1.x -= 3.5;
+        if (keys.right && p1.x < 480) p1.x += 3.5;
+
+        // IA
+        if(p2.isBot) {
+            p2.y += Math.sign(ball.y - p2.y) * 2.5;
+            if(ball.x > 250) p2.x += Math.sign(ball.x - p2.x) * 2.5;
+            if(Math.hypot(ball.x-p2.x, ball.y-p2.y) < 20) { ball.dx = -6; ball.dy = (ball.y-p2.y)*0.5; }
+        }
+
+        ball.x += ball.dx; ball.y += ball.dy;
+        ball.dx *= 0.98; ball.dy *= 0.98;
+
+        if(Math.hypot(ball.x-p1.x, ball.y-p1.y) < 18) {
+            let f = keys.shoot ? 2.5 : 1.2;
+            ball.dx = (ball.x-p1.x)*f; ball.dy = (ball.y-p1.y)*f;
+        }
+
+        // Traves e Gols
+        if(ball.x < 20 && ball.y > 90 && ball.y < 160) goal('p2');
+        if(ball.x > 480 && ball.y > 90 && ball.y < 160) goal('p1');
+        
+        if(ball.x < 15 || ball.x > 485) { ball.dx *= -1; vibrate(30); }
+        if(ball.y < 10 || ball.y > 240) ball.dy *= -1;
+
+        if(socket && socket.connected) socket.emit("move", { x: p1.x, y: p1.y, bx: ball.x, by: ball.y });
+
+        draw();
+        requestAnimationFrame(loop);
+    }
+
+    function goal(who) {
+        isGoal = true;
+        who === 'p1' ? p1.score++ : p2.score++;
+        document.getElementById("placar").innerText = `${p1.score} - ${p2.score}`;
+        playGoalSound(); vibrate([100, 50, 100]);
+        document.getElementById("goalMsg").classList.add("show");
+        setTimeout(() => {
+            document.getElementById("goalMsg").classList.remove("show");
+            isGoal = false; ball = {x:250,y:125,dx:0,dy:0}; p1.x=80; p2.x=420; loop();
+        }, 2000);
+    }
+
+    function draw() {
+        ctx.fillStyle = "#2e7d32"; ctx.fillRect(0,0,500,250);
+        ctx.strokeStyle = "rgba(255,255,255,0.3)"; ctx.lineWidth = 2;
+        ctx.strokeRect(10,10,480,230); // Linha fundo
+        ctx.beginPath(); ctx.moveTo(250,10); ctx.lineTo(250,240); ctx.stroke(); // Meio
+        
+        // Traves
+        ctx.fillStyle = "white";
+        ctx.fillRect(5, 85, 10, 5); ctx.fillRect(5, 160, 10, 5); // Esq
+        ctx.fillRect(485, 85, 10, 5); ctx.fillRect(485, 160, 10, 5); // Dir
+
+        drawPlayer(p1, true); drawPlayer(p2, false);
+        
+        // Bola
+        ctx.fillStyle = "white"; ctx.beginPath(); ctx.arc(ball.x, ball.y, 4, 0, 7); ctx.fill();
+    }
+
+    setInterval(() => {
+        if(running && !isPaused && !isGoal && timeLeft > 0) {
+            timeLeft--;
+            let m = Math.floor(timeLeft/60), s = timeLeft%60;
+            document.getElementById("timer").innerText = `0${m}:${s<10?'0':''}${s}`;
+            if(timeLeft === 0) { alert("Fim de Jogo!"); exitGame(); }
+        }
+    }, 1000);
+</script>
+</body>
+</html>
